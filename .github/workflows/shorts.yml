@@ -1,0 +1,68 @@
+name: shorts-factory
+
+# Только 2 запуска в день. Не ставьте расписание чаще:
+# GitHub блокирует репозитории, где Actions работает как сервер или будильник.
+on:
+  schedule:
+    - cron: "17 6,13 * * *"     # 11:17 и 18:17 по Алматы: забрать файлы, собрать, выложить один ролик
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run, intake или publish"
+        default: "run"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shorts-factory
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+      OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -q requests
+
+      - name: Есть ли работа
+        id: check
+        run: python pipeline.py check
+
+      - name: ffmpeg и шрифты
+        if: steps.check.outputs.work == 'yes'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+
+      - name: Запуск
+        if: steps.check.outputs.work == 'yes'
+        env:
+          TG_CHANNEL_ID: ${{ secrets.TG_CHANNEL_ID }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          THREADS_USER_ID: ${{ secrets.THREADS_USER_ID }}
+          THREADS_TOKEN: ${{ secrets.THREADS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+        run: python pipeline.py ${{ github.event.inputs.mode || 'run' }}
+
+      - name: Сохранить изменения в репозиторий
+        if: steps.check.outputs.work == 'yes'
+        run: |
+          git config user.name "shorts-bot"
+          git config user.email "shorts-bot@users.noreply.github.com"
+          git add -A voice screen avatar out stock_cache state.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "shorts: обновление"
+            git push
+          fi
